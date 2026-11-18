@@ -68,7 +68,16 @@ def print_pbn_file(
     return_dd_data,
     no_of_boards,
     seats="NSEW",
+    board_numbers=None,
+    out_pdf=None,
 ):
+    """board_numbers: optional list of board numbers to show (default 1..no_of_boards).
+    out_pdf: optional FPDF to draw on instead of the module level one."""
+    global pdf
+    if out_pdf is not None:
+        pdf = out_pdf
+    if board_numbers is None:
+        board_numbers = list(range(1, no_of_boards + 1))
 
     Site = return_heading_data["Site"]
     Event = return_heading_data["Event"]
@@ -79,9 +88,10 @@ def print_pbn_file(
     full_detail = len(seats) == 4
     draw_lines(pdf, no_of_boards, full_detail)
     for board_num in range(no_of_boards):
-        board_no = board_num + 1
+        board_no = board_numbers[board_num]
+        position = board_num + 1  # position on the sheet decides the column
         x_origin = left_margin
-        if board_no % 2 == 0:  # is number even
+        if position % 2 == 0:  # is position even
             x_origin = (
                 left_margin
                 + board_column_width
@@ -196,9 +206,12 @@ def PrintHeadings(Site, Event, PlayDate, pdf):
     pdf.set_font("Helvetica", size=12)
     pdf.cell(200, 0, txt=text, border=0, ln=1, align="C")
 
-    workdate = PlayDate[0:6] + "20" + PlayDate[6:8]
-    d = datetime.datetime.strptime(workdate, "%d.%m.%Y").date()
-    text = d.strftime("%d %B %Y")
+    try:
+        workdate = PlayDate[0:6] + "20" + PlayDate[6:8]
+        d = datetime.datetime.strptime(workdate, "%d.%m.%Y").date()
+        text = d.strftime("%d %B %Y")
+    except ValueError:  # e.g. a pbn file with no date
+        text = PlayDate
     pdf.set_font("Helvetica", "B", size=18)
     pdf.cell(200, 12, txt=text, border=0, ln=1, align="C")  # cell for play date
     pdf.set_auto_page_break(True, margin=1.0)
@@ -340,3 +353,153 @@ def PrintDoubleDummy(ddtricks, pdf, x_origin, y_origin):
             text = text + " " + value
         pdf.set_font("Courier", size=7)
         pdf.cell(dd_width, dd_line_separation, txt=text, ln=0, align="C")
+
+
+# ---------------------------------------------------------------------------
+# Second layout: one compass diagram per board (N top, W/E sides, S bottom)
+# with the double dummy table, par result and HCP alongside.
+# ---------------------------------------------------------------------------
+dg_cell_w = 95
+dg_cell_h = 64
+dg_cols = 2
+dg_rows = 4
+dg_top = 22
+dg_left = 10
+dg_line = 4.3
+vul_names = {"None": "None", "NS": "N-S", "EW": "E-W", "All": "Both"}
+dg_denoms = ["NT", "S", "H", "D", "C"]
+
+
+def format_par(par):
+    """par is the (score, contracts) pair from PBNdds.get_par.
+    Returns (score_text, [contract_text, ...]) e.g. ("+990", ["6NT= NS"])."""
+    score_str, contracts = par
+    parts = score_str.split()
+    score = int(parts[1]) if len(parts) > 1 else 0
+    score_text = "0" if score == 0 else "%+d" % score
+    lines = []
+    if ":" in contracts:
+        for item in contracts.split(":", 1)[1].split(","):
+            bits = item.split()
+            if len(bits) != 2:
+                continue
+            declarer, rest = bits
+            digits = "".join(c for c in rest if c.isdigit())
+            denom = rest[len(digits):]
+            doubled = denom.endswith("x")
+            denom = denom.rstrip("x")
+            level = digits[-1] if digits else ""
+            if doubled:
+                lines.append("%s%sx %s" % (level, denom, declarer))
+            else:
+                lines.append("%s%s= %s" % (level, denom, declarer))
+    return score_text, lines
+
+
+def draw_diagram_hand(pdf, x, y, hand):
+    """Draw one hand (S.H.D.C string) as four lines of suit symbol + cards."""
+    suits = hand.split(".")
+    for j in range(4):
+        pdf.set_xy(x, y + j * dg_line)
+        pdf.set_font("Symbol", size=9)
+        pdf.set_text_color(255, 0, 0) if j in (1, 2) else pdf.set_text_color(0, 0, 0)
+        pdf.cell(5, dg_line, txt=suit_chars[j], ln=0, align="L")
+        pdf.set_font("Helvetica", size=9)
+        pdf.set_text_color(0, 0, 0)
+        text = suits[j].replace("T", "10") or "-"
+        pdf.cell(20, dg_line, txt=text, ln=0, align="L")
+
+
+def sort_deal(deal):
+    """Return the four hands in the order N,S,E,W from a PBN deal string."""
+    dealer = deal[0:1]
+    hands = deal[2:].split()
+    start = "NESW".index(dealer)
+    by_seat = {}
+    for k in range(4):
+        by_seat["NESW"[(start + k) % 4]] = hands[k]
+    return [by_seat["N"], by_seat["S"], by_seat["E"], by_seat["W"]]
+
+
+def print_diagram_boards(
+    heading, deals, dd_data, board_numbers, vulnerables, pars, out_pdf
+):
+    """Print up to 8 boards on a page in compass layout; adds as many pages as needed.
+    vulnerables: 'None','NS','EW' or 'All' for each board.  pars: (score, contracts) or None."""
+    per_page = dg_cols * dg_rows
+    for first in range(0, len(deals), per_page):
+        out_pdf.set_auto_page_break(False)
+        out_pdf.add_page()
+        out_pdf.set_text_color(0, 0, 0)
+        out_pdf.set_font("Helvetica", size=12)
+        out_pdf.set_xy(0, 6)
+        out_pdf.cell(210, 6, txt=heading["Site"] + ":  " + heading["Event"], align="C", ln=1)
+        out_pdf.set_font("Helvetica", "B", size=14)
+        try:
+            d = datetime.datetime.strptime(
+                heading["PlayDate"][0:6] + "20" + heading["PlayDate"][6:8], "%d.%m.%Y"
+            )
+            date_text = d.strftime("%d %B %Y")
+        except ValueError:
+            date_text = heading["PlayDate"]
+        out_pdf.cell(210, 8, txt=date_text, align="C", ln=1)
+        for n in range(min(per_page, len(deals) - first)):
+            idx = first + n
+            cx = dg_left + (n % dg_cols) * dg_cell_w
+            cy = dg_top + (n // dg_cols) * dg_cell_h
+            out_pdf.rect(cx, cy, dg_cell_w, dg_cell_h)
+            hands = sort_deal(deals[idx])  # N,S,E,W
+            draw_diagram_hand(out_pdf, cx + 24, cy + 1, hands[0])
+            draw_diagram_hand(out_pdf, cx + 2, cy + 21, hands[3])
+            draw_diagram_hand(out_pdf, cx + 46, cy + 21, hands[2])
+            draw_diagram_hand(out_pdf, cx + 24, cy + 41.5, hands[1])
+            # board number, dealer and vulnerability
+            dealer = deals[idx][0:1]
+            out_pdf.set_font("Helvetica", "B", size=9)
+            out_pdf.set_xy(cx + 2, cy + 1)
+            out_pdf.cell(20, 4, txt="Board %d" % board_numbers[idx], ln=0)
+            out_pdf.set_font("Helvetica", size=7)
+            out_pdf.set_xy(cx + 2, cy + 5)
+            out_pdf.cell(20, 3, txt="Dealer " + dealer, ln=0)
+            out_pdf.set_xy(cx + 2, cy + 8)
+            out_pdf.cell(20, 3, txt="Vul: " + vul_names.get(vulnerables[idx], "?"), ln=0)
+            # double dummy table
+            tx = cx + 67
+            dd = dd_data[idx]
+            out_pdf.set_font("Courier", size=7, style="B")
+            out_pdf.set_xy(tx, cy + 10)
+            out_pdf.cell(6, 4, txt="", ln=0)
+            for j, name in enumerate(["NT", "S", "H", "D", "C"]):
+                out_pdf.cell(4.4, 4, txt=name, ln=0, align="C")
+            for i, seat in enumerate("NSEW"):
+                out_pdf.set_xy(tx, cy + 14 + i * 4)
+                out_pdf.set_font("Courier", size=7, style="B")
+                out_pdf.cell(4, 4, txt=seat, ln=0)
+                out_pdf.set_font("Courier", size=7)
+                for j in range(5):
+                    ch = dd[i * 5 + j]
+                    value = convert_table1.get(ch, ch)
+                    out_pdf.cell(4.4, 4, txt=value, ln=0, align="R")
+            # par
+            line_y = cy + 32
+            if pars[idx]:
+                score_text, contracts = format_par(pars[idx])
+                out_pdf.set_font("Helvetica", size=7)
+                out_pdf.set_xy(tx, line_y)
+                out_pdf.cell(27, 4, txt="Par " + score_text, ln=0)
+                for c in contracts:
+                    line_y += 3.5
+                    out_pdf.set_xy(tx + 2, line_y)
+                    out_pdf.cell(25, 4, txt=c, ln=0)
+                line_y += 3.5
+            # HCP
+            hcp = [sum(HCP_values.get(c, 0) for c in h) for h in hands]  # N,S,E,W
+            out_pdf.set_font("Helvetica", size=7)
+            out_pdf.set_xy(tx, max(line_y + 3, cy + 44))
+            out_pdf.cell(
+                27, 4, txt="NS: %d+%d=%d HCP" % (hcp[0], hcp[1], hcp[0] + hcp[1]), ln=0
+            )
+            out_pdf.set_xy(tx, max(line_y + 3, cy + 44) + 4)
+            out_pdf.cell(
+                27, 4, txt="EW: %d+%d=%d HCP" % (hcp[2], hcp[3], hcp[2] + hcp[3]), ln=0
+            )

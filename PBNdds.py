@@ -81,3 +81,19 @@ def get_ddstable(pbn):
         all["E"][dcardSuit[suit]] = table.contents.resTable[suit][1]
         all["W"][dcardSuit[suit]] = table.contents.resTable[suit][3]
     return all
+
+
+class parResults(Structure):
+    _fields_ = [("parScore", (c_char * 16) * 2), ("parContractsString", (c_char * 128) * 2)]
+
+
+def get_par(pbn, vulnerable=0):
+    """Par result for a deal. vulnerable: 0 none, 1 both, 2 NS, 3 EW (as dds).
+    Returns (score_string, contracts_string) e.g. ("NS 990", "NS:6NT")."""
+    tableDealPBN.cards = pbn
+    tbl = calcDDtablePBN(tableDealPBN)
+    par = parResults()
+    res = dll.Par(tbl, ctypes.byref(par), vulnerable)
+    if res != 1:
+        raise Exception("DDS par error: {}".format(res))
+    return par.parScore[0].value.decode(), par.parContractsString[0].value.decode()
