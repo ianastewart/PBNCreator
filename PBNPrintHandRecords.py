@@ -45,20 +45,19 @@ dealer_vulnerable_list = [
     "W/E-W",
 ]
 
-# remove any existing pdf files in the temporary directory if possible
-# Beware that some of the pdf files in the directory may be used by another process or be inaccessible so
-# use a try/except block and ignore any pdf files that cannot be deleted
+# remove pdf files previously created by this app from the temporary directory if possible
+# Beware that some of them may be in use by another process or be inaccessible so
+# use a try/except block and ignore any that cannot be deleted
+pdf_prefix = "PBNCreator_"
 tempfile_directory = tempfile.gettempdir()
-files_in_directory = os.listdir(tempfile_directory)
-filtered_files = [file for file in files_in_directory if file.endswith(".pdf")]
-for file in filtered_files:
-    path_to_file = os.path.join(tempfile_directory, file)
-    try:
-        os.remove(path_to_file)
-    except:
-        continue
+for file in os.listdir(tempfile_directory):
+    if file.startswith(pdf_prefix) and file.endswith(".pdf"):
+        try:
+            os.remove(os.path.join(tempfile_directory, file))
+        except OSError:
+            continue
 
-f = tempfile.mktemp(".pdf")
+f = tempfile.mktemp(".pdf", pdf_prefix)
 pdf = FPDF()
 
 

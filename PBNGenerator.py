@@ -109,8 +109,17 @@ def GenFiles():
             )
             return
         if Pdf_file:
-            pdf, f = pbnp.print_pbn_file(
-                return_heading_data, return_hand_data, return_dd_data, no_of_boards
+            pdf, f = pbnp.pdf, pbnp.f
+            board_numbers = list(range(1, no_of_boards + 1))
+            vuls = [makefiles.vulnerability[(n - 1) % 16] for n in board_numbers]
+            pbnp.print_diagram_boards(
+                return_heading_data,
+                return_hand_data,
+                return_dd_data,
+                board_numbers,
+                vuls,
+                [makefiles.get_par(d, v) for d, v in zip(return_hand_data, vuls)],
+                pdf,
             )  # create pdf file to print out all the deals
             if manual_deal:
                 pdf, f = pbnp.print_pbn_file(

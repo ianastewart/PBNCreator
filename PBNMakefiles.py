@@ -35,6 +35,7 @@ vulnerability = [
     "NS",
     "EW",
 ]
+vul_dds_codes = {"None": 0, "All": 1, "NS": 2, "EW": 3}  # as used by dds
 dealerlist = ["N", "E", "S", "W"]
 dd_dealer_point = ["N", "S", "E", "W"]
 dd_suit = ["NT", "S", "H", "D", "C"]
@@ -64,6 +65,15 @@ def get_dd_tricks(deal):
                 value = convert_table2[value]
             double_dummy_tricks = double_dummy_tricks + value
     return double_dummy_tricks
+
+
+def get_par(deal, vul):
+    """Par (score, contracts) for a deal, vul being 'None', 'NS', 'EW' or 'All'.
+    Returns None if it cannot be calculated."""
+    try:
+        return ddstable.get_par(deal.encode("utf-8"), vul_dds_codes[vul])
+    except Exception:
+        return None
 
 
 # This is the function that is called in this module to generate the pbn file for a given date
